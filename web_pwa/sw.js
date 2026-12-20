@@ -1,5 +1,5 @@
 // Bộ nhớ đệm để mở ứng dụng khi không có mạng.
-const VERSION = 'svp-web-1.2.0';
+const VERSION = 'svp-web-1.2.1';
 // Thư viện lớn (đọc chữ, đọc công thức) để riêng, không phải tải lại khi cập nhật ứng dụng
 const VENDOR = 'svp-vendor-1';
 const SHELL = [

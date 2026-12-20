@@ -72,7 +72,7 @@ export function rotate(img, deg) {
 // ---------------------------------------------------------------------------
 
 /** Trả về 4 góc [tl, tr, br, bl] theo toạ độ ảnh gốc, và độ tin cậy 0–1. */
-export function detectDocument(img, { refine = true, workSize = 420, minArea = 0.12, textFallback = true } = {}) {
+export function detectDocument(img, { refine = true, workSize = 420, minArea = 0.04, textFallback = true } = {}) {
   const small = downscale(img, workSize);
   const { width: w, height: h, data } = small;
   const sx = img.width / w, sy = img.height / h;
@@ -80,17 +80,27 @@ export function detectDocument(img, { refine = true, workSize = 420, minArea = 0
   let gray = new Float32Array(n);
   for (let p = 0, i = 0; p < n; p++, i += 4) gray[p] = lum(data[i], data[i + 1], data[i + 2]);
   gray = boxBlur(boxBlur(gray, w, h, 1), w, h, 1);
+  // Kênh thứ hai: độ khác màu so với nền (lấy mẫu nền ở viền ảnh). Giúp nhận thẻ/giấy màu
+  // có độ sáng gần bằng nền (ví dụ thẻ đỏ trên vải xám) mà ảnh xám không phân biệt được.
+  const model = backgroundModel(small);
+  const sal = model ? boxBlur(salienceMap(small, model), w, h, 1) : null;
+  const maps = sal ? [gray, sal] : [gray];
 
   const candidates = [];
-  const otsu = otsuQuad(gray, w, h, minArea);
-  if (otsu) candidates.push(otsu);
-  for (const q of houghQuads(gray, w, h, minArea)) candidates.push(q);
+  maps.forEach((g, m) => {
+    const otsu = otsuQuad(g, w, h, minArea);
+    if (otsu) candidates.push(otsu);
+    // bản đồ màu: tách vật/nền bằng ngưỡng là đủ, chỉ dò đường thẳng khi chụp (không phải khung xem trước)
+    if (m === 0 || refine) for (const q of houghQuads(g, w, h, minArea)) candidates.push(q);
+  });
 
   let best = null;
   for (const q of candidates) {
     const ordered = orderCorners(q);
-    const sc = scoreQuad(ordered, gray, w, h, minArea);
-    if (sc && (!best || sc.score > best.score)) best = { ...sc, quad: ordered };
+    for (let m = 0; m < maps.length; m++) {
+      const sc = scoreQuad(ordered, maps[m], w, h, minArea);
+      if (sc && (!best || sc.score > best.score)) best = { ...sc, quad: ordered, map: m };
+    }
   }
   const fallback = (confidence = 0) => {
     // Không thấy mép giấy (giấy trắng trên nền trắng, hoặc ảnh đã là trang giấy):
@@ -111,7 +121,7 @@ export function detectDocument(img, { refine = true, workSize = 420, minArea = 0
   const confidence = Math.min(1, best.minContrast / 30);
   if (confidence < 0.3) return fallback(confidence);
   let corners = best.quad.map(([x, y]) => [(x + 0.5) * sx, (y + 0.5) * sy]);
-  if (refine) corners = refineQuad(img, corners);
+  if (refine) corners = refineQuad(img, corners, best.map === 1 ? model : null);
   return {
     corners: corners.map(([x, y]) => [Math.min(img.width, Math.max(0, x)), Math.min(img.height, Math.max(0, y))]),
     confidence, mode: 'paper',
@@ -229,12 +239,16 @@ export function residualSkew(img) {
  * của từng cạnh, khớp đường thẳng bền vững, rồi lấy giao điểm làm góc mới.
  * Cuối cùng thu vào rất ít để không dính viền nền bàn.
  */
-export function refineQuad(img, corners) {
+export function refineQuad(img, corners, model = null) {
   const med = downscale(img, 1100);
   const { width: w, height: h, data } = med;
   const k = w / img.width;
-  const gray = new Float32Array(w * h);
-  for (let p = 0, i = 0; p < gray.length; p++, i += 4) gray[p] = lum(data[i], data[i + 1], data[i + 2]);
+  let gray;
+  if (model) gray = salienceMap(med, model, 2);
+  else {
+    gray = new Float32Array(w * h);
+    for (let p = 0, i = 0; p < gray.length; p++, i += 4) gray[p] = lum(data[i], data[i + 1], data[i + 2]);
+  }
   const g = boxBlur(gray, w, h, 1);
   const at = (x, y) => {
     const x0 = Math.floor(x), y0 = Math.floor(y);
@@ -338,8 +352,10 @@ function scoreQuad(q, gray, w, h, minArea = 0.12) {
     return gray[yi * w + xi];
   };
   let minContrast = Infinity;
+  let borderEdges = 0;
   for (let i = 0; i < 4; i++) {
     const a = q[i], b = q[(i + 1) % 4];
+    let onBorder = 0;
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     let nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
     const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
@@ -353,16 +369,20 @@ function scoreQuad(q, gray, w, h, minArea = 0.12) {
       const outside = at(px - nx * 4, py - ny * 4);
       if (Number.isNaN(inside)) continue;
       // mép giấy trùng mép ảnh: coi như tương phản trung bình
+      if (Number.isNaN(outside)) onBorder++;
       diffs.push(Number.isNaN(outside) ? 12 : inside - outside);
     }
     if (diffs.length < 6) return null;
+    if (onBorder > diffs.length * 0.6) borderEdges++;
     diffs.sort((x, y) => x - y);
     const q25 = diffs[Math.floor(diffs.length * 0.25)];
     minContrast = Math.min(minContrast, q25);
   }
   if (minContrast < 6) return null;
-  const score = (area / (w * h)) * Math.min(1, minContrast / 25);
-  return { score, minContrast };
+  // khung bám sát mép ảnh (không thấy mép giấy thật) thì kém tin cậy hơn khung có mép thật
+  const borderPenalty = borderEdges >= 2 ? 0.35 : borderEdges === 1 ? 0.75 : 1;
+  const score = (area / (w * h)) * Math.min(1, minContrast / 25) * borderPenalty;
+  return { score, minContrast: borderEdges >= 2 ? Math.min(minContrast, 9) : minContrast };
 }
 
 function otsuQuad(gray, w, h, minArea = 0.12) {
@@ -476,6 +496,88 @@ function houghQuads(gray, w, h, minArea = 0.12) {
     quads.push(pts.map(([x, y]) => [Math.min(w - 1, Math.max(0, x)), Math.min(h - 1, Math.max(0, y))]));
   }
   return quads;
+}
+
+// ---------------------------------------------------------------------------
+// Mô hình màu nền: gom màu ở dải viền ảnh thành 3 nhóm (k-means); điểm ảnh càng khác
+// mọi nhóm màu nền thì càng có khả năng thuộc tờ giấy / tấm thẻ.
+// ---------------------------------------------------------------------------
+function colorFeatures(img, blurR) {
+  const { width: w, height: h, data } = img;
+  const n = w * h;
+  let r = new Float32Array(n), g = new Float32Array(n), b = new Float32Array(n);
+  for (let p = 0, i = 0; p < n; p++, i += 4) { r[p] = data[i]; g[p] = data[i + 1]; b[p] = data[i + 2]; }
+  if (blurR) {
+    r = boxBlur(boxBlur(r, w, h, blurR), w, h, blurR);
+    g = boxBlur(boxBlur(g, w, h, blurR), w, h, blurR);
+    b = boxBlur(boxBlur(b, w, h, blurR), w, h, blurR);
+  }
+  // độ sáng + 2 kênh màu đối lập (đỏ–lục, vàng–lam)
+  const f = new Float32Array(n * 3);
+  for (let p = 0; p < n; p++) {
+    // bóng đổ chủ yếu làm tối (đổi độ sáng), ít đổi màu → giảm trọng số độ sáng
+    f[p * 3] = (r[p] + g[p] + b[p]) / 3 * 0.6;
+    f[p * 3 + 1] = (r[p] - g[p]) * 1.3;
+    f[p * 3 + 2] = ((r[p] + g[p]) / 2 - b[p]) * 1.3;
+  }
+  return f;
+}
+
+function backgroundModel(small) {
+  const { width: w, height: h } = small;
+  const f = colorFeatures(small, 1);
+  const ring = Math.max(2, Math.round(Math.min(w, h) * 0.04));
+  const pts = [];
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) {
+    if (x >= ring && y >= ring && x < w - ring && y < h - ring) continue;
+    const p = y * w + x;
+    pts.push([f[p * 3], f[p * 3 + 1], f[p * 3 + 2]]);
+  }
+  if (pts.length < 30) return null;
+  const K = 3;
+  pts.sort((a, b) => a[0] - b[0]);
+  let cs = [0.15, 0.5, 0.85].map((q) => [...pts[Math.floor(pts.length * q)]]);
+  for (let it = 0; it < 8; it++) {
+    const acc = cs.map(() => [0, 0, 0, 0]);
+    for (const p of pts) {
+      let bi = 0, bd = Infinity;
+      for (let k = 0; k < K; k++) {
+        const d = (p[0] - cs[k][0]) ** 2 + (p[1] - cs[k][1]) ** 2 + (p[2] - cs[k][2]) ** 2;
+        if (d < bd) { bd = d; bi = k; }
+      }
+      const a = acc[bi]; a[0] += p[0]; a[1] += p[1]; a[2] += p[2]; a[3]++;
+    }
+    cs = cs.map((c, k) => (acc[k][3] ? [acc[k][0] / acc[k][3], acc[k][1] / acc[k][3], acc[k][2] / acc[k][3]] : c));
+  }
+  // bỏ nhóm quá nhỏ (vài điểm của tờ giấy chạm viền ảnh)
+  const counts = cs.map(() => 0);
+  for (const p of pts) {
+    let bi = 0, bd = Infinity;
+    for (let k = 0; k < K; k++) {
+      const d = (p[0] - cs[k][0]) ** 2 + (p[1] - cs[k][1]) ** 2 + (p[2] - cs[k][2]) ** 2;
+      if (d < bd) { bd = d; bi = k; }
+    }
+    counts[bi]++;
+  }
+  const centers = cs.filter((_, k) => counts[k] >= pts.length * 0.12);
+  return { centers };
+}
+
+function salienceMap(img, model, blurR = 1) {
+  const n = img.width * img.height;
+  const f = colorFeatures(img, blurR);
+  const out = new Float32Array(n);
+  const cs = model.centers;
+  for (let p = 0; p < n; p++) {
+    const L = f[p * 3], a = f[p * 3 + 1], b = f[p * 3 + 2];
+    let bd = Infinity;
+    for (const c of cs) {
+      const d = (L - c[0]) ** 2 + (a - c[1]) ** 2 + (b - c[2]) ** 2;
+      if (d < bd) bd = d;
+    }
+    out[p] = Math.min(255, Math.sqrt(bd));
+  }
+  return out;
 }
 
 function boxBlur(src, w, h, r) {

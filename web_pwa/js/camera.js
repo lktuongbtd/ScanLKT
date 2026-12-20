@@ -4,7 +4,7 @@
 const LIVE_SIZE = 360;           // cạnh dài khung hình dùng để dò mép giấy
 const STABLE_MS = 900;           // giữ yên bao lâu thì tự chụp
 const STABLE_MOVE = 0.014;       // độ xê dịch trung bình cho phép (so với đường chéo)
-const MIN_AREA = 0.12;           // tờ giấy phải chiếm tối thiểu 12% khung hình
+const MIN_AREA = 0.04;           // tờ giấy / thẻ phải chiếm tối thiểu 4% khung hình
 const MIN_CONF = 0.55;
 const TEXT_CONF = 0.45;        // khung theo vùng chữ (không thấy mép giấy)
 const CARD_RATIO = 85.6 / 53.98; // thẻ CCCD / ngân hàng

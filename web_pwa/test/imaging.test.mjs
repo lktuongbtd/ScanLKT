@@ -46,3 +46,32 @@ test('đánh giá trang: bản quét nét khác trang khác, giống chính nó'
   assert.ok(pageSimilarity(qa.fingerprint, qa.fingerprint) > 0.99);
   assert.ok(pageSimilarity(qa.fingerprint, qb.fingerprint) < 0.9);
 });
+
+test('nhận thẻ màu có độ sáng bằng nền vải (thẻ đỏ trên vải xám)', async () => {
+  const { detectDocument } = await import('../js/imaging.js');
+  const W = 900, H = 675;
+  const data = new Uint8ClampedArray(W * H * 4);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  // thẻ đỏ (200,75,60) có độ sáng ≈ 110, nền vải xám ≈ 110 + hoa văn
+  const C = [[250, 200], [640, 180], [655, 430], [240, 445]];
+  const inside = (x, y) => {
+    for (let i = 0; i < 4; i++) {
+      const [ax, ay] = C[i], [bx, by] = C[(i + 1) % 4];
+      if ((bx - ax) * (y - ay) - (by - ay) * (x - ax) < 0) return false;
+    }
+    return true;
+  };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = (y * W + x) * 4;
+    const t = Math.sin(x * 0.9) * Math.sin(y * 0.9) * 10 + (rnd() - 0.5) * 24;
+    if (inside(x, y)) { data[o] = 200 + t / 3; data[o + 1] = 75 + t / 3; data[o + 2] = 60 + t / 3; }
+    else { data[o] = 108 + t; data[o + 1] = 110 + t; data[o + 2] = 116 + t; }
+    data[o + 3] = 255;
+  }
+  for (const opts of [{}, { minArea: 0.02, textFallback: false }]) {
+    const r = detectDocument({ width: W, height: H, data }, opts);
+    const err = Math.max(...r.corners.map((c, i) => Math.hypot(c[0] - C[i][0], c[1] - C[i][1])));
+    assert.ok(r.mode === 'paper' && err < 12, `lệch ${err.toFixed(1)} px, chế độ ${r.mode}`);
+  }
+});

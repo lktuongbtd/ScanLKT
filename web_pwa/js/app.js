@@ -5,7 +5,7 @@ import { buildReport } from './checker.js';
 import { buildPdf, buildPdfSheets, cardSheets, PAGE_SIZES } from './pdf.js';
 import { openScanner, cameraSupported } from './camera.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const ORIGINAL_MAX = 3200;
 const PROCESSED_MAX = 2800;
 const QUALITIES = {
@@ -255,6 +255,21 @@ function cardRotation(c) {
 }
 const CARD_DETECT = { minArea: 0.02, textFallback: false };
 
+/** Khung tìm được có dáng thẻ (tỉ lệ ~1,59, nhỏ so với ảnh)? → giữ màu, đặt nằm ngang. */
+function looksLikeCard(det, img) {
+  if (!det || det.mode !== 'paper') return false;
+  const c = det.corners;
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const w = (d(c[0], c[1]) + d(c[3], c[2])) / 2, h = (d(c[0], c[3]) + d(c[1], c[2])) / 2;
+  const ratio = Math.max(w, h) / Math.min(w, h);
+  return ratio > 1.47 && ratio < 1.72 && (w * h) / (img.width * img.height) < 0.7;
+}
+/** Bộ lọc và chiều xoay hợp lý cho một trang trong tài liệu thường. */
+function smartPage(det, img, corners) {
+  if (looksLikeCard(det, img)) return { filter: 'photo', extra: { rotation: cardRotation(corners) } };
+  return { filter: settings.filter, extra: {} };
+}
+
 // ---------------------------------------------------------------------------
 // Thông báo, hộp chờ
 // ---------------------------------------------------------------------------
@@ -361,10 +376,11 @@ function openCamera(doc, mode = doc && doc.kind === 'card' ? 'card' : 'doc') {
           }
           if (entry.cancelled) return;
           // Tự chụp nhầm hai lần cùng một trang → bỏ bản sau
-          const page = await createPage(d, pixels, corners, card ? 'photo' : settings.filter, (p) => {
+          const sp = card ? { filter: 'photo', extra: { kind: 'card', rotation: cardRotation(corners) } } : smartPage(det, pixels, corners);
+          const page = await createPage(d, pixels, corners, sp.filter, (p) => {
             if (card || !frame.auto || !session.lastFp) return true;
             return pageSimilarity(session.lastFp, p.quality.fingerprint) < 0.92;
-          }, card ? { kind: 'card', rotation: cardRotation(corners) } : {});
+          }, sp.extra);
           if (!page) {
             entry.cancelled = true;
             if (session.scanner) session.scanner.dropDuplicate();
@@ -419,13 +435,21 @@ camInput.addEventListener('change', async () => {
     busy.hide();
     if (!doc) doc = newDoc();
     await db.putDoc(doc); captureTarget = doc;
-    const res = await cropEditor(pixels, det.corners, { fromCamera: true, autoFound: det.confidence >= 0.3, card });
+    // Nhận khung chắc chắn → lưu luôn, không bắt kéo góc (vẫn "Cắt lại" được trong trang)
+    const sure = det.mode === 'paper' && det.confidence >= 0.6;
+    const res = sure ? { corners: det.corners, next: false, auto: true }
+      : await cropEditor(pixels, det.corners, { fromCamera: true, autoFound: det.confidence >= 0.3, card });
     if (!res) { if (!doc.pageIds.length) await db.deleteDoc(doc); render(); return; }
     busy.show('Đang làm đẹp trang…');
-    const page = await createPage(doc, pixels, res.corners, card ? 'photo' : settings.filter, null,
-      card ? { kind: 'card', rotation: cardRotation(res.corners) } : {});
+    const sp = card ? { filter: 'photo', extra: { kind: 'card', rotation: cardRotation(res.corners) } } : smartPage(det, pixels, res.corners);
+    const page = await createPage(doc, pixels, res.corners, sp.filter, null, sp.extra);
     busy.hide();
-    if (!res.next) { goDoc(doc.id); await sweepPages([page.id]); return; }
+    if (!res.next) {
+      goDoc(doc.id);
+      await sweepPages([page.id]);
+      if (res.auto) toast('Đã tự nhận khung và cắt. Bấm vào trang → "Cắt lại" nếu cần chỉnh.', 3200);
+      return;
+    }
     // Nếu chọn "Lưu & chụp tiếp", camera đã được mở lại; màn hình tài liệu nằm phía sau
     if (res.next) toast(`Đã lưu trang ${doc.pageIds.length}. Chụp trang tiếp theo`);
     goDoc(doc.id);
@@ -451,8 +475,8 @@ galInput.addEventListener('change', async () => {
     try {
       const pixels = await blobToPixels(files[i]);
       const det = await work('detect', { img: pixels, options: card ? CARD_DETECT : {} });
-      const page = await createPage(doc, pixels, det.corners, card ? 'photo' : settings.filter, null,
-        card ? { kind: 'card', rotation: cardRotation(det.corners) } : {});
+      const sp = card ? { filter: 'photo', extra: { kind: 'card', rotation: cardRotation(det.corners) } } : smartPage(det, pixels, det.corners);
+      const page = await createPage(doc, pixels, det.corners, sp.filter, null, sp.extra);
       fresh.push(page.id);
       ok++;
     } catch (err) {

@@ -22,11 +22,17 @@ Tệp này lưu mọi chức năng, quyết định và cách triển khai để
 | Bản quyền / mã kích hoạt theo năm | **Hoãn** ("chưa cần, chạy được rồi tính"). Không tự làm khi chưa được yêu cầu. |
 | Dữ liệu | Chỉ lưu trên máy người dùng (IndexedDB), không có máy chủ. |
 
-## Chức năng bản web (phiên bản 1.2.0)
+## Chức năng bản web (phiên bản 1.2.1)
 
 1. **Camera trực tiếp** (`js/camera.js`): dò khung giấy liên tục (worker riêng, ảnh 360px), khung xanh bám mép,
    **tự chụp** khi giữ yên 0,9 s, lật trang là chụp tiếp (so "chữ ký" nội dung), tự bỏ ảnh trùng (vân tay ≥ 0,92).
    Đèn flash, bật/tắt tự chụp, hoàn tác, chọn ảnh có sẵn. Lỗi camera → dùng ứng dụng Camera của máy.
+1b. **Tự nhận khung thông minh** (`detectDocument`): dò trên 2 kênh — độ sáng và **độ khác màu so với nền**
+   (mô hình nền k-means 3 nhóm từ viền ảnh, `backgroundModel`/`salienceMap`), nên nhận được thẻ đỏ trên vải xám,
+   giấy màu trên nền cùng độ sáng. Khung bám mép ảnh bị trừ điểm. Vật nhỏ tới 4% khung hình (chế độ tài liệu), 2% (thẻ).
+   Ảnh chụp bằng Camera của máy: nhận khung chắc chắn (conf ≥ 0,6) thì **lưu luôn, không hiện màn kéo góc**.
+   Vật có dáng thẻ (tỉ lệ 1,47–1,72) trong tài liệu thường → tự giữ màu (`photo`) và xoay ngang.
+   Ảnh thật dùng để thử có thông tin cá nhân: chỉ thử trong máy, **không** đưa vào kho/tài liệu.
 2. **Không thấy mép giấy** → khung theo **vùng chữ** (khung cam nét đứt), `detectDocument(..., {textFallback})` trả `mode: 'text'`.
 3. **Làm phẳng** (biến đổi phối cảnh 4 góc) + **chỉnh thẳng dòng chữ** (`residualSkew`, ±6°), tắt được trong Cài đặt.
 4. **Hiệu ứng quét** (`sweepPages` trong `app.js`): ảnh gốc + khung → ảnh đã làm phẳng → thanh sáng quét qua làm sạch. Chạm để bỏ qua.
@@ -80,3 +86,4 @@ camera giả bằng `--use-fake-device-for-media-stream --use-file-for-fake-vide
 - 1.0.x Flutter: quét, làm đẹp, gộp, kiểm tra lỗi, PDF; APK ký sẵn.
 - Web 1.0: PWA cho iPhone. Web 1.1: camera trực tiếp, tự chụp liên tục.
 - Web 1.2: thẻ 2 mặt cùng hàng A4, khung theo vùng chữ, chỉnh thẳng, hiệu ứng quét, lấy văn bản, công thức → LaTeX.
+- Web 1.2.1: nhận khung theo màu (thẻ màu trên vải/gỗ cùng độ sáng), bỏ màn kéo góc khi đã chắc chắn, tự nhận dáng thẻ.
