@@ -1,0 +1,17 @@
+{
+  "name": "scan-van-phong-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Scan Văn Phòng - bản web (PWA) cho iPhone/Android",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@tesseract.js-data/vie": "1.0.0",
+    "katex": "^0.19.1",
+    "onnxruntime-web": "^1.31.1",
+    "tesseract.js": "7.0.0"
+  }
+}

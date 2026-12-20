@@ -1,0 +1,17 @@
+{
+  "name": "Scan Văn Phòng",
+  "short_name": "Scan VP",
+  "description": "Máy scan tài liệu trên điện thoại: tự cắt khung, làm đẹp, ghép trang, kiểm tra lỗi, xuất PDF.",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F3F6FA",
+  "theme_color": "#1565C0",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
