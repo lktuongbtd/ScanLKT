@@ -1,0 +1,67 @@
+name: Web (iPhone qua Safari)
+
+# Đăng bản web lên GitHub Pages mỗi khi đẩy mã lên nhánh main.
+# Lần đầu: vào Settings > Pages > Build and deployment > Source: chọn "GitHub Actions".
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build bản web
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web_pwa
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Nhớ đệm mô hình đọc công thức
+        uses: actions/cache@v4
+        with:
+          path: web_pwa/.cache/math
+          key: math-ocr-v1-${{ hashFiles('web_pwa/tools/prepare_math.py') }}
+
+      - name: Chuẩn bị mô hình đọc công thức (LaTeX-OCR, nén int8)
+        run: |
+          pip install --quiet onnx onnxruntime numpy
+          python tools/prepare_math.py
+
+      - name: Cài thư viện và kiểm tra
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web_pwa/dist
+
+  deploy:
+    name: Đăng lên GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
